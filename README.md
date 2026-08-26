@@ -16,6 +16,7 @@ Current status: **working and hardware verified**.
 ✅ Years 2020–2031 selectable
 ✅ Correct EXIF timestamps
 ✅ Correct date/menu persistence
+✅ 2031 retained correctly after power cycle
 ✅ Full 2020–2031 range verified on hardware
 ✅ Checksums automatically updated
 
@@ -124,13 +125,13 @@ For each test, verify:
 - Reopening of menu
 - EXIF timestamps
 - Filesystem timestamps
-- Persistence after power cycle
+- Persistence after power cycle, particularly for 2031
 
 ---
 
 # What This Patch Does
 
-The patch performs three coordinated modifications.
+The patch performs four coordinated modifications.
 
 ## 1. Date Picker Window
 
@@ -203,6 +204,15 @@ instead of:
 ```
 
 ---
+
+## 4. Early System RTC Guard
+  
+Changes an earlier, broader RTC validation base:-2013 -\> -2019  
+while preserving the original 18-year validation window.  
+The valid range becomes:2019–2036  
+instead of:2013–2030  
+This guard runs during camera startup. Without this change, a retained date of 1 January 2031 is rejected and replaced with 1 January 2013. The later 2020–2031 guard then rejects 2013 and resets the date again to 1 January 2020.  
+Moving the base to -2019 preserves the firmware's original design, where the broader system guard begins one year before the menu year window.
 
 # Firmware Structure
 
@@ -344,31 +354,17 @@ This mechanism turned out to be the source of the year window.
 
 ---
 
-## RTC Validation Uses a Signed Base
-
-The RTC validation functions do not explicitly compare against 2025.
-
-Instead they use:
-
-```text
-(year - 2014) < 12
-```
-
-implemented via a signed constant:
-
-```text
--2014
-```
-
-Changing that constant to:
-
-```text
--2020
-```
-
-moves the accepted range while preserving the original 12-year design.
-
----
+## RTC Validation Uses Signed Bases
+  
+The main RTC validation functions do not explicitly compare against 2025.  
+Instead they use:(year - 2014) \< 12  
+implemented via a signed constant:-2014  
+Changing that constant to:-2020  
+moves the accepted range while preserving the original 12-year design.  
+A separate startup guard uses:(year - 2013) \< 18  
+This accepts 2013–2030, so 2031 was rejected after a power cycle even though 2031 worked while the camera remained powered on. Changing its signed base from:-2013  
+to:-2019  
+moves the broader range to 2019–2036 and allows the complete 2020–2031 menu range to survive a power cycle.
 
 # Key Addresses
 
@@ -379,6 +375,8 @@ Block 4 base                     0xC0100000
 
 Logger                           0xC010B4B8
 
+Early system RTC guard           0xC023C494
+Early system RTC base            0xC023C744
 RTC guard 1                      0xC023C8A8
 RTC guard 2                      0xC023C8DA
 

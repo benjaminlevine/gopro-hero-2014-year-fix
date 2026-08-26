@@ -6,10 +6,13 @@ This fixed-purpose patch:
 1. Changes both 12-entry bitmap tables from 2014-2025 to 2020-2031.
 2. Changes the ARMv6 menu year base from 14 to 20. The setter adds the base
    to the slot and the getter subtracts the same base, preserving symmetry.
-3. Changes the RTC validation base from -2014 to -2020. The existing unsigned
-   comparison against 12 remains unchanged, moving the accepted window and
-   fallback year to 2020-2031.
-4. Recalculates the block 4 CRC32 and the big-endian whole-file CRC32 trailer.
+3. Changes the application RTC validation base from -2014 to -2020. The
+   existing unsigned comparison against 12 remains unchanged, moving the
+   accepted window and fallback year to 2020-2031.
+4. Changes the earlier system RTC guard base from -2013 to -2019. Its existing
+   width of 18 remains unchanged, moving its accepted range from 2013-2030 to
+   2019-2036 and preserving the original one-year offset from the menu window.
+5. Recalculates the block 4 CRC32 and the big-endian whole-file CRC32 trailer.
 
 Usage:
 
@@ -56,6 +59,16 @@ RTC_BASE_TARGET = -2020
 RTC_WINDOW_WIDTH = 12
 
 
+# Runtime 0xC023C744. An earlier system guard accepts
+# unsigned(year + base) < 18 and negates this base for its fallback year.
+# Moving -2013 to -2019 preserves the stock relationship: this broader guard
+# starts one year before the menu/application window.
+EARLY_RTC_BASE_OFFSET = 0x18D044
+EARLY_RTC_BASE_STOCK = -2013
+EARLY_RTC_BASE_TARGET = -2019
+EARLY_RTC_WINDOW_WIDTH = 18
+
+
 def u32(data, offset):
     return struct.unpack_from("<I", data, offset)[0]
 
@@ -76,6 +89,7 @@ def verify_firmware(data):
     required_end = max(
         MENU_YEAR_BASE_OFFSET + 4,
         RTC_BASE_OFFSET + 4,
+        EARLY_RTC_BASE_OFFSET + 4,
         NORMAL_TABLE_FIRST_YEAR_OFFSET + TABLE_RECORD_STRIDE * TABLE_SLOT_COUNT,
         SELECTED_TABLE_FIRST_YEAR_OFFSET + TABLE_RECORD_STRIDE * TABLE_SLOT_COUNT,
     )
@@ -115,6 +129,29 @@ def verify_firmware(data):
             f"Unexpected RTC base at 0x{RTC_BASE_OFFSET:x}: expected "
             f"{RTC_BASE_STOCK} or {RTC_BASE_TARGET}, found {rtc_base}."
         )
+
+
+def patch_early_rtc_base(data, dry_run, log):
+    current = s32(data, EARLY_RTC_BASE_OFFSET)
+    if current == EARLY_RTC_BASE_TARGET:
+        log(
+            f"Early RTC validation base at 0x{EARLY_RTC_BASE_OFFSET:x}: "
+            f"already {EARLY_RTC_BASE_TARGET}"
+        )
+        return
+    if current != EARLY_RTC_BASE_STOCK:
+        raise ValueError(
+            f"Unexpected early RTC base at 0x{EARLY_RTC_BASE_OFFSET:x}: "
+            f"expected {EARLY_RTC_BASE_STOCK} or {EARLY_RTC_BASE_TARGET}, "
+            f"found {current}."
+        )
+    log(
+        f"Early RTC validation range: 2013-2030 -> 2019-2036 "
+        f"(base {EARLY_RTC_BASE_STOCK} -> {EARLY_RTC_BASE_TARGET}, "
+        f"width remains {EARLY_RTC_WINDOW_WIDTH})"
+    )
+    if not dry_run:
+        set_s32(data, EARLY_RTC_BASE_OFFSET, EARLY_RTC_BASE_TARGET)
 
 
 def patch_bitmap_tables(data, dry_run, log):
@@ -275,6 +312,9 @@ def main():
 
         log("\n=== Patching RTC validation base ===")
         patch_rtc_base(data, args.dry_run, log)
+
+        log("\n=== Patching early system RTC validation base ===")
+        patch_early_rtc_base(data, args.dry_run, log)
 
         if args.dry_run:
             log("\nDry run complete. No output file was written.")
