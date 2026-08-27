@@ -1,8 +1,13 @@
 # GoPro HERO (2014) Year Fix
 
-Patch the GoPro HERO (2014) firmware so the camera supports years **2020–2031** instead of the original **2014–2025** range.
+Patch the GoPro HERO (2014) firmware so the camera can use a later 12-year date window instead of the original **2014–2025** range.
 
-This repository contains a Python patcher that modifies the firmware image and recalculates all required integrity checks so the camera accepts the update.
+This repository contains two separate Python patchers:
+
+1. `gopro_year_patch.py`, the conservative fixed patcher for **2020–2031**.
+2. `gopro_year_bitmap_patch.py`, the configurable patcher for windows extending beyond 2031, including the hardware-tested **2026–2037** window.
+
+The two tools are kept separate because they solve different problems and have different risk profiles. The fixed patcher changes only Block 4 and reuses bitmap assets already present in the firmware. The configurable bitmap patcher also modifies Block 5, generates later year graphics and renames resource entries.
 
 Firmware 1.09 can be downloaded here: https://gopro.com/en/us/support/hero-2014-product-update/windows
 
@@ -13,11 +18,11 @@ Firmware 1.09 can be downloaded here: https://gopro.com/en/us/support/hero-2014-
 Current status: **working and hardware verified**.
 
 ✅ Firmware installs successfully
-✅ Years 2020–2031 selectable
+✅ Years 2020–2031 selectable and verified on hardware - `gopro_year_patch.py`
+✅ Years 2026 - 2037 patched verified on hardware - `gopro_year_bitmap_patch.py`
 ✅ Correct EXIF timestamps
 ✅ Correct date/menu persistence
 ✅ 2031 retained correctly after power cycle
-✅ Full 2020–2031 range verified on hardware
 ✅ Checksums automatically updated
 
 ---
@@ -56,7 +61,23 @@ Use at your own risk.
 
 ---
 
-# Python Patcher
+# Choosing a Patcher
+
+## `gopro_year_patch.py`: fixed 2020–2031 patch
+
+Use the fixed patcher if the **2020–2031** window is all that's needed.
+
+This is the simpler and lower-risk option because the required year graphics already exist in the stock firmware. It modifies only Block 4:
+
+- Changes both date-picker lookup tables from 2014–2025 to 2020–2031.
+- Changes the menu year base from `14` to `20`.
+- Changes the main RTC validation base from `-2014` to `-2020`.
+- Changes the earlier startup RTC guard base from `-2013` to `-2019`.
+- Recalculates the Block 4 CRC and global firmware CRC.
+
+It does not modify bitmap pixels, resource filenames or Block 5.
+
+### Usage
 
 1. Download the UPDATE.zip from GoPro
 2. Extract to folder UPDATE
@@ -72,20 +93,53 @@ Dry run:
 python3 gopro_year_patch.py HD3_20-firmware.bin patched.bin --dry-run
 ```
 
-The patcher:
+## `gopro_year_bitmap_patch.py`: configurable later windows
 
-1. Updates the bitmap tables.
-2. Changes:
-   ```text
-   14 -> 20
-   ```
-3. Changes:
-   ```text
-   -2014 -> -2020
-   ```
-4. Recalculates the Block 4 CRC.
-5. Recalculates the global firmware CRC.
-6. Verifies both.
+Use the bitmap patcher when you need a 12-year window extending beyond 2031.
+
+The stock resource filesystem includes complete normal and selected graphics through 2031. Later years are not available as stock assets. The bitmap patcher therefore performs the same logical year changes as the fixed patcher and also creates the missing year graphics in Block 5.
+
+The configured window may start from 2020 through 2028.
+
+This window has been hardware tested for dates below the signed 32-bit time boundary in January 2038.
+The firmware uses 32-bit seconds-based time paths so values beyond 2038-01-19 03:14:07 - the Y2K38 problem - are untested.
+
+In addition to the Block 4 changes of `gopro_year_patch.py` - this patcher creates bitmap assets in Block 5.
+
+### Usage
+
+1. Download the UPDATE.zip from GoPro
+2. Extract to folder UPDATE
+3. Patch the firmware image:
+
+Generate a 2026–2037 firmware image:
+
+```bash
+python3 gopro_year_bitmap_patch.py \
+    HD3.20-firmware.bin \
+    patched-2026-2037.bin \
+    --window-start 2026
+```
+
+Dry run:
+
+```bash
+python3 gopro_year_bitmap_patch.py \
+    HD3.20-firmware.bin \
+    patched-2026-2037.bin \
+    --window-start 2026 \
+    --dry-run
+```
+
+The `--window-start` value is the first year in the 12-year picker.
+
+For example:
+
+```text
+--window-start 2024 -> 2024–2035
+--window-start 2026 -> 2026–2037
+--window-start 2028 -> 2028–2039
+```
 
 ---
 
@@ -93,7 +147,7 @@ The patcher:
 
 Use the normal GoPro manual firmware-update procedure.
 
-1. Put the patched firmware into the official `UPDATE` directory - renaming it to HD3_20-firmware.bin
+1. Put the patched firmware (patched.bin) into the official `UPDATE` directory - renaming it to HD3_20-firmware.bin
 2. Keep all original filenames unchanged.
 3. Copy the entire `UPDATE` folder to the SD card root.
 4. Insert SD card.
@@ -104,20 +158,16 @@ Use the normal GoPro manual firmware-update procedure.
 
 # Verification
 
-After flashing:
+After flashing test the years:
 
-1. Select:
-   ```text
-   2020
-   ```
-2. Select:
-   ```text
-   2026
-   ```
-3. Select:
-   ```text
-   2031
-   ```
+```text
+2026
+2030
+2031
+2032
+2035
+2037
+```
 
 For each test, verify:
 
@@ -125,42 +175,34 @@ For each test, verify:
 - Reopening of menu
 - EXIF timestamps
 - Filesystem timestamps
-- Persistence after power cycle, particularly for 2031
+- Persistence after power cycle
 
 ---
 
-# What This Patch Does
+# What These Patches Do
 
-The patch performs four coordinated modifications.
+The patches perform the following coordinated modifications.
 
 ## 1. Date Picker Window
 
-Changes the visible year picker from:
+Changes the visible year picker from 2014-2025 to:
 
-```text
-2014–2025
-```
+gopro_year_patch.py: 2020–2031
+gopro_year_bitmap_patch.py: window-start - (window-start + 11) e.g. 2026 - 2037
 
-to:
-
-```text
-2020–2031
-```
-
-by modifying the bitmap-reference tables in Block 4.
+by modifying the bitmap lookup tables in Block 4.
 The firmware from GoPro already includes graphics and art for the years 2026 - 2031.
 
 ---
 
 ## 2. Menu Year Base
 
-Changes the internal menu year base:
+Changes the internal menu year base from 14 to:
 
-```text
-14 -> 20
-```
+gopro_year_patch.py: 20
+gopro_year_bitmap_patch.py: window-start - 2000 e.g. 26
 
-This causes:
+For example, this causes the date picker menu to interpret:
 
 ```text
 slot 0  -> 2020
@@ -182,15 +224,14 @@ slot 11 -> 2025
 
 ## 3. RTC Validation Base
 
-Changes the RTC validation base:
+Changes the RTC validation base from -2014 to:
 
-```text
--2014 -> -2020
-```
+gopro_year_patch.py: -2020
+gopro_year_bitmap_patch.py: -window-start e.g. -2026
 
 while preserving the camera's original 12-year validation window.
 
-The result is:
+For example, the result is:
 
 ```text
 Valid years:
@@ -207,12 +248,52 @@ instead of:
 
 ## 4. Early System RTC Guard
   
-Changes an earlier, broader RTC validation base:-2013 -\> -2019  
-while preserving the original 18-year validation window.  
-The valid range becomes:2019–2036  
-instead of:2013–2030  
-This guard runs during camera startup. Without this change, a retained date of 1 January 2031 is rejected and replaced with 1 January 2013. The later 2020–2031 guard then rejects 2013 and resets the date again to 1 January 2020.  
-Moving the base to -2019 preserves the firmware's original design, where the broader system guard begins one year before the menu year window.
+Changes an earlier, broader RTC validation base from -2013 to:
+
+gopro_year_patch.py: -2019
+gopro_year_bitmap_patch.py: -window-start+1 e.g. -2025
+
+This guard runs during camera startup. Without this change, a retained date of 1 January 2031 is rejected and replaced with 1 January 2013. The later RTC guards then 2013 and resets the date again to, for example, 1 January 2020.
+Moving the base preserves the firmware's original design, where the broader system guard begins one year before the menu year window.
+
+## 5. Bitmap assets (gopro_bitmap_patch.py only)
+
+In addition to the changes made in the gopro_year_patch.py the bitmap patcher also generates bitmap assets in Block 5 of the firmware:
+
+The firmware contains normal and selected bitmap assets for 2012–2031. For later years, the patcher repurposes unused older slots beginning at 2012.
+
+For a 2026–2037 window, the mapping is:
+
+```text
+2012 -> 2032
+2013 -> 2033
+2014 -> 2034
+2015 -> 2035
+2016 -> 2036
+2017 -> 2037
+```
+
+For each generated year, the patcher:
+
+- Reads the existing 2030 bitmap as the template.
+- Extracts the required final digit from a matching stock year asset.
+- Replaces the verified ones-glyph columns.
+- Writes separate normal and selected bitmap pixels.
+- Renames the corresponding Block 5 resource-directory entry.
+- Keeps the original BMP dimensions, file size and allocation.
+
+The year images are monochrome Windows BMP files:
+
+```text
+Dimensions:  58 x 11 pixels
+Depth:       1 bit
+File size:   150 bytes
+Pixel data:  88 bytes
+Row stride:  8 bytes
+Storage:     bottom-to-top, MSB-first
+```
+
+The patch does not enlarge the resource filesystem or move any file allocation.
 
 # Firmware Structure
 
@@ -248,8 +329,6 @@ Magic number (0xA324EB90)
 | 4 | 0x050800 | 0xC0100000 | Main application and GUI |
 | 5 | 0x66B000 | Data | Bitmap/resource filesystem |
 | 6 | 0x912800 | 0xC4CFFFB0 | DSP firmware |
-
-Only Block 4 is modified by this project.
 
 ---
 
@@ -291,8 +370,6 @@ Example:
 Block 4 CRC field:
 0x050800
 ```
-
-The CRC covers only the Block 4 payload.
 
 ---
 
@@ -356,15 +433,14 @@ This mechanism turned out to be the source of the year window.
 
 ## RTC Validation Uses Signed Bases
   
-The main RTC validation functions do not explicitly compare against 2025.  
-Instead they use:(year - 2014) \< 12  
-implemented via a signed constant:-2014  
-Changing that constant to:-2020  
-moves the accepted range while preserving the original 12-year design.  
-A separate startup guard uses:(year - 2013) \< 18  
-This accepts 2013–2030, so 2031 was rejected after a power cycle even though 2031 worked while the camera remained powered on. Changing its signed base from:-2013  
-to:-2019  
-moves the broader range to 2019–2036 and allows the complete 2020–2031 menu range to survive a power cycle.
+The main RTC validation functions do not explicitly compare against 2025.
+Instead they use:(year - 2014) \< 12
+implemented via a signed constant:-2014
+Changing that constant to:-2020 
+moves the accepted range while preserving the original 12-year design.
+A separate startup guard uses:(year - 2013) \< 18 
+This accepts 2013–2030, so 2031 was rejected after a power cycle even though 2031 worked while the camera remained powered on.
+Changing its signed base from:-2013 to:-2019 (for example) moves the broader range to 2019–2036 and allows the complete 2020–2031 menu range to survive a power cycle.
 
 # Key Addresses
 
